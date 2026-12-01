@@ -22,6 +22,8 @@ const S = KO ? {
     TAKEN: "이미 가입한 이메일이에요. 로그인해 주세요", WEAK: "비밀번호는 6자 이상이어야 해요", BAD_EMAIL: "이메일 주소를 확인해 주세요",
     NO_MAIL: "지금은 확인 메일을 보낼 수 없어요. 구글로 로그인해 주세요", NET: "서버에 연결하지 못했어요", OTHER: "로그인하지 못했어요. 다시 시도해 주세요" },
   unread: "안 읽은 쪽지", newMemo: "새 메모", memoPh: "메모", today: "오늘", writeTo: (n) => `여기에 쓰면 ${n}에게 가요`, fail: "못 보냈어요. 다시 보내기를 눌러 주세요",
+  group: "그룹 만들기", groupPh: "그룹 이름", make: "만들기", cancel: "취소", noFriends: "먼저 컴퓨터 앱에서 친구를 추가해 주세요",
+  needName: "그룹 이름을 써 주세요", needPick: "친구를 한 명 이상 골라 주세요", tooMany: "나까지 8명까지 들어갈 수 있어요", made: "그룹을 만들었어요",
   account: "계정", logout: "로그아웃", close: "닫기", net: "서버에 연결하지 못했어요", syncOff: "메모 동기화가 꺼져 있어 메모는 이 핸드폰에만 저장돼요",
   titles: ["장보기", "오늘 할 일", "살 것", "충전기 챙기기", "빨래 돌리기", "우유 사기", "택배 확인", "분리수거",
     "화분 물 주기", "이번 주 일정", "주말에 할 일", "냉장고 정리", "약 챙기기", "우산 챙기기", "세탁소 들르기",
@@ -35,6 +37,8 @@ const S = KO ? {
     TAKEN: "That email already has an account. Sign in instead", WEAK: "Password needs 6+ characters", BAD_EMAIL: "Check the email address",
     NO_MAIL: "Can't send the email right now. Try Google sign-in", NET: "Couldn't reach the server", OTHER: "Sign-in didn't finish. Try again" },
   unread: "Unread note", newMemo: "New memo", memoPh: "Memo", today: "Today", writeTo: (n) => `Type here to send to ${n}`, fail: "Couldn't send. Tap send to retry",
+  group: "New group", groupPh: "Group name", make: "Create", cancel: "Cancel", noFriends: "Add a friend in the desktop app first",
+  needName: "Give the group a name", needPick: "Pick at least one friend", tooMany: "Up to 8 people, including you", made: "Group created",
   account: "Account", logout: "Sign out", close: "Close", net: "Couldn't reach the server", syncOff: "Memo sync is off, so memos stay on this phone",
   titles: ["Groceries", "To do today", "Things to buy", "Pack the charger", "Laundry", "Buy milk", "Check the parcel",
     "Recycling", "Water the plants", "This week", "Weekend plans", "Clean the fridge", "Take vitamins",
@@ -179,7 +183,7 @@ async function pullNotes() {
   let changed = false;
   const add = (r, mine) => {
     if (lines.has(r.id)) return;
-    lines.set(r.id, { id: r.id, room: r.room_id, me: mine, text: r.body, at: Date.parse(r.created_at) });
+    lines.set(r.id, { id: r.id, room: r.room_id, me: mine, text: r.body, at: Date.parse(r.created_at), from: mine ? "" : r.sender || "", fromId: mine ? "" : r.sender_id || "" });
     changed = true;
   };
   inSince = await pages("inbox", inSince, (r) => add(r, false)) || inSince;
@@ -198,7 +202,11 @@ async function pullRooms() {
   const [mine, rs, ts, rd, cl] = await Promise.all([rpc("me"), rpc("my_rooms"), rpc("my_room_titles"), rpc("my_room_reads"), rpc("my_room_clears")]);
   const p = (Array.isArray(mine) ? mine[0] : mine) || {};
   me = { nickname: p.nickname || "", data_sync: !!p.data_sync, email: emailOf(session?.access_token) };
-  rooms = (rs || []).map((r) => ({ room_id: r.room_id, name: r.name, last_at: Date.parse(r.last_at) || 0 }));
+  rooms = (rs || []).map((r) => ({ room_id: r.room_id, name: r.name, last_at: Date.parse(r.last_at) || 0, group: !!r.is_group }));
+  // 그룹방은 사람들도 (이름 첫 글자 · 점 색)
+  await Promise.all(rooms.filter((r) => r.group).map(async (r) => {
+    try { r.members = (await rpc("group_members", { p_room: r.room_id }) || []).map((m) => ({ id: m.user_id, name: m.nickname, avatar: m.avatar || "" })); } catch { r.members = []; }
+  }));
   titles = Object.fromEntries((ts || []).map((r) => [r.room_key, r.title]));
   reads = Object.fromEntries((rd || []).map((r) => [r.room_key, Number(r.read_ms)]));
   clears = Object.fromEntries((cl || []).map((r) => [r.room_key, Number(r.cleared_ms)]));
@@ -523,10 +531,16 @@ function roomView(id) {
     ls.forEach((l, i) => {
       const p = ls[i - 1];
       const newDay = !p || md(p.at) !== md(l.at);
-      const turn = newDay || p.me !== l.me || p.at - l.at > GAP;
+      const turn = newDay || p.me !== l.me || p.at - l.at > GAP || (!l.me && (p.fromId || p.from) !== (l.fromId || l.from));
       // 오늘 쪽지는 날짜 줄 없이, 지난 날은 '11.11 ───'
       if (newDay && new Date(l.at).toDateString() !== new Date().toDateString()) kids.push(h("div", { class: "day" }, md(l.at)));
-      kids.push(h("p", { class: "ln" + (l.me ? " me" : "") + (turn ? "" : " cont") }, h("b"), h("span", null, l.text)));
+      // 그룹방: 친구 줄 앞에 이름 첫 글자, 점은 그 사람 색 (컴퓨터 메모장과 같게)
+      const m = room.group && !l.me ? (room.members || []).find((x) => x.id === l.fromId) : null;
+      const who = room.group && !l.me ? (m?.name || l.from) : "";
+      kids.push(h("p", { class: "ln" + (l.me ? " me" : "") + (turn ? "" : " cont") },
+        h("b", who ? { style: `background:${personColor(l.fromId || who, m?.avatar, drawLines)}` } : null),
+        who ? h("i", { class: "who" }, initial(who)) : null,
+        h("span", null, l.text)));
     });
     rest.replaceChildren(...kids);
   };
@@ -542,10 +556,85 @@ function accountSheet() {
   const dim = h("div", { class: "dim", onClick: (e) => { if (e.target === dim) close(); } },
     h("section", { class: "sheet", role: "dialog", "aria-label": S.account },
       h("div", { class: "who" }, h("b", null, me?.nickname || ""), h("span", null, me?.email || "")),
+      h("button", { class: "b white", onClick: () => { close(); groupSheet(); } }, S.group),
       h("button", { class: "b white out", onClick: () => { close(); signOut(); } }, S.logout),
       h("button", { class: "b white", onClick: close }, S.close)));
   document.body.append(dim);
 }
+
+// ── 그룹 만들기: 이름 + 친구 고르기 (나까지 8명, 컴퓨터 앱 설정과 같은 일) ──
+async function groupSheet() {
+  const close = () => dim.remove();
+  const name = h("input", { class: "field", maxlength: 20, placeholder: S.groupPh, "aria-label": S.groupPh });
+  const list = h("div", { class: "picks" });
+  const picked = new Set();
+  let busy = false;
+  const make = async () => {
+    if (busy) return;
+    if (!name.value.trim()) { toast(S.needName); return name.focus(); }
+    if (!picked.size) return toast(S.needPick);
+    busy = true;
+    try {
+      if (!DEMO) { await rpc("create_group", { p_name: name.value.trim(), p_members: [...picked] }); await pullRooms(); }
+      close(); toast(S.made); render();
+    } catch (e) { console.warn(e); toast(String(e?.message || e).includes("TOO_MANY") ? S.tooMany : S.net); }
+    busy = false;
+  };
+  const dim = h("div", { class: "dim", onClick: (e) => { if (e.target === dim) close(); } },
+    h("section", { class: "sheet", role: "dialog", "aria-label": S.group },
+      h("h2", { class: "sheet-t" }, S.group), name, list,
+      h("div", { class: "two" }, h("button", { class: "b white", onClick: close }, S.cancel), h("button", { class: "b pink", onClick: make }, S.make))));
+  document.body.append(dim);
+  let friends = [];
+  try { friends = DEMO ? [{ user_id: "u1", nickname: "민지" }, { user_id: "u2", nickname: "하준" }, { user_id: "u3", nickname: "서연" }] : await rpc("my_friends") || []; }
+  catch (e) { console.warn(e); toast(S.net); }
+  const draw = () => list.replaceChildren(...(friends.length ? friends.map((f) => {
+    const on = picked.has(f.user_id);
+    return h("button", { class: "pick", role: "checkbox", "aria-checked": String(on), onClick: () => {
+      if (on) picked.delete(f.user_id); else if (picked.size >= 7) return toast(S.tooMany); else picked.add(f.user_id);
+      draw();
+    } },
+      h("span", { class: "av", style: `--c:${personColor(f.user_id, f.avatar, draw)}` }, f.avatar ? h("img", { src: f.avatar, alt: "" }) : initial(f.nickname)),
+      h("span", { class: "nm" }, f.nickname), h("span", { class: "ck" }));
+  }) : [h("p", { class: "none" }, S.noFriends)]));
+  draw();
+}
+
+// ── 사람마다 색 (컴퓨터 앱 shared/people.js 와 같은 규칙): 사진이 있으면 사진의 대표 색을 옅게, 없으면 12색 중 id로 하나 ──
+const PALETTE = ["#F28B82", "#F6AE6B", "#F2D16B", "#B5D86A", "#7CCBA2", "#6EC6D9", "#7FA7E8", "#A98CE0", "#E59AC8", "#C9A27E", "#9AA5B1", "#D46A6A"];
+const colorCache = new Map(), colorBusy = new Set();
+function paletteColor(id) { let n = 0; for (const ch of String(id || "")) n = (n * 31 + ch.codePointAt(0)) >>> 0; return PALETTE[n % 12]; }
+function personColor(id, avatar, onReady) {
+  if (!avatar) return paletteColor(id);
+  if (colorCache.has(avatar)) return colorCache.get(avatar) || paletteColor(id);
+  if (!colorBusy.has(avatar)) {
+    colorBusy.add(avatar);
+    const img = new Image();
+    img.onload = () => { colorCache.set(avatar, photoColor(img)); colorBusy.delete(avatar); onReady?.(); };
+    img.onerror = () => { colorCache.set(avatar, null); colorBusy.delete(avatar); };
+    img.src = avatar;
+  }
+  return paletteColor(id);
+}
+function photoColor(img) {
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 16;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0, 16, 16);
+    const d = x.getImageData(0, 0, 16, 16).data;
+    let r = 0, g = 0, b = 0, w = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const k = 0.15 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 255;
+      r += d[i] * k; g += d[i + 1] * k; b += d[i + 2] * k; w += k;
+    }
+    r /= w * 255; g /= w * 255; b /= w * 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn, l = (mx + mn) / 2;
+    if (!dd) return null;
+    const s = dd / (1 - Math.abs(2 * l - 1));
+    const hh = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+    return `hsl(${Math.round((hh * 60 + 360) % 360)} ${Math.round(Math.min(70, Math.max(35, s * 100)))}% 68%)`;
+  } catch { return null; }
+}
+const initial = (name) => [...String(name || "").trim()][0] || "·";
 
 // ── 시안 확인용 가짜 자료 (?demo) ──
 if (DEMO) {
@@ -560,6 +649,14 @@ if (DEMO) {
   const L = (i, mine, text, ago) => lines.set("l" + i, { id: "l" + i, room: "room-minji", me: mine, text, at: now - ago });
   L(1, true, "내일 봐", day + 3600000); L(2, false, "오늘 도서관 갈래?", 600000); L(3, true, "좋아 3시에", 480000);
   L(4, false, "숙제 다 했어?", 300000); L(5, false, "나 아직 반 남음 ㅠ", 240000);
+  if (new URLSearchParams(location.search).has("group")) {
+    rooms.unshift({ room_id: "g-study", name: "스터디", group: true, last_at: now,
+      members: [{ id: "u1", name: "민지" }, { id: "u2", name: "하준" }, { id: "u3", name: "서연" }] });
+    titles["g-study"] = KO ? "충전기 챙기기" : "Pack the charger";
+    const G = (i, id, from, text, ago) => lines.set("g" + i, { id: "g" + i, room: "g-study", me: !id, text, at: now - ago, from, fromId: id });
+    G(1, "u1", "민지", "오늘 도서관 몇 시에 가?", 3000000); G(2, "u2", "하준", "나 3시쯤", 2700000); G(3, "u2", "하준", "2층 창가 자리 맡아 둘게", 2600000);
+    G(4, "", "", "고마워!", 2400000); G(5, "u3", "서연", "나도 4시쯤 갈 수 있어", 1800000); G(6, "u1", "민지", "끝나고 떡볶이?", 600000);
+  }
 }
 
 // ── 시작 ──
