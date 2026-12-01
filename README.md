@@ -9,11 +9,22 @@
 
 ### [⬇ 최신 버전 다운로드](https://github.com/omnumn/memochap/releases/latest)
 
-윈도우 · 맥
+윈도우 · 맥 · [핸드폰 웹페이지](https://omnumn.github.io/memochap/)
 
 </div>
 
 ---
+
+## 핸드폰
+
+핸드폰에서는 앱을 깔지 않고 웹페이지로 씁니다. 메모를 보고 쓰고, 친구와 쪽지도 주고받을 수 있습니다.
+
+### [📱 메모챱 웹페이지 열기](https://omnumn.github.io/memochap/)
+
+- 핸드폰으로 위 주소를 열고 컴퓨터와 같은 계정으로 로그인합니다.
+- 홈 화면에 추가해 두면 앱처럼 바로 열 수 있습니다.
+
+<img src="images/phone.png" width="260" alt="핸드폰 웹페이지의 메모장 화면">
 
 ## 쪽지 보내기
 
